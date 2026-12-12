@@ -21,6 +21,7 @@ import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.ImageIcon;
 import javax.swing.JLabel;
+import javax.swing.JButton;
 import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
@@ -31,11 +32,11 @@ import net.runelite.client.game.ItemManager;
 
 public class TransactionCard extends JPanel
 {
-    private static final Color BACKGROUND = new Color(38, 38, 38);
-    private static final Color OPEN_COLOR = new Color(55, 135, 225);
-    private static final Color COMPLETED_COLOR = new Color(65, 165, 85);
-    private static final Color CANCELED_COLOR = new Color(190, 65, 65);
-    private static final Color MUTED_COLOR = new Color(190, 190, 190);
+    private static final Color BACKGROUND = new Color(48, 48, 48);
+    private static final Color OPEN_COLOR = new Color(255, 184, 63);
+    private static final Color COMPLETED_COLOR = new Color(115, 177, 52);
+    private static final Color CANCELED_COLOR = new Color(205, 91, 67);
+    private static final Color MUTED_COLOR = new Color(185, 176, 156);
 
     private static final DateTimeFormatter DATE_FORMAT =
             DateTimeFormatter.ofPattern("dd MMM, HH:mm", Locale.ENGLISH);
@@ -151,6 +152,12 @@ public class TransactionCard extends JPanel
         }
 
         header.add(textPanel, BorderLayout.CENTER);
+        JButton info = new JButton("i");
+        info.setToolTipText("Open item trading history");
+        info.setFocusable(false);
+        info.setMargin(new java.awt.Insets(2, 6, 2, 6));
+        info.addActionListener(event -> detailsAction.run());
+        header.add(info, BorderLayout.EAST);
 
         installContextMenu(header);
         installContextMenu(iconLabel);
@@ -198,7 +205,7 @@ public class TransactionCard extends JPanel
         addStatistic(
                 statistics,
                 "Buy price",
-                formatGp(transaction.getBuyPrice()),
+                formatPrice(transaction.getAverageBuyPrice(), transaction.getTotalCost() % transaction.getQuantityBought() != 0),
                 Color.WHITE,
                 null
         );
@@ -228,6 +235,11 @@ public class TransactionCard extends JPanel
                     Color.WHITE,
                     null
             );
+
+            addStatistic(statistics, "Sell price",
+                formatPrice(transaction.getAverageSellPrice(), transaction.hasMultipleSalePrices()
+                    || transaction.getSaleRevenue() % transaction.getQuantitySold() != 0),
+                Color.WHITE, null);
 
             long profit = transaction.getRealizedProfit();
 
@@ -576,6 +588,14 @@ public class TransactionCard extends JPanel
         return String.format(Locale.US, "%,d", number);
     }
 
+    private String formatPrice(double price, boolean approximate)
+    {
+        String value = Math.abs(price - Math.rint(price)) < 0.00001
+            ? formatNumber(Math.round(price))
+            : formatNumber(Math.round(price));
+        return (approximate ? "~" : "") + value + " GP";
+    }
+
     private String formatGp(long amount)
     {
         return formatNumber(amount) + " GP";
@@ -588,35 +608,6 @@ public class TransactionCard extends JPanel
 
     private String formatCompactGp(long amount)
     {
-        long absolute = Math.abs(amount);
-
-        if (absolute >= 1_000_000_000L)
-        {
-            return String.format(
-                    Locale.US,
-                    "%.2fb GP",
-                    amount / 1_000_000_000.0
-            );
-        }
-
-        if (absolute >= 1_000_000L)
-        {
-            return String.format(
-                    Locale.US,
-                    "%.2fm GP",
-                    amount / 1_000_000.0
-            );
-        }
-
-        if (absolute >= 100_000L)
-        {
-            return String.format(
-                    Locale.US,
-                    "%.1fk GP",
-                    amount / 1_000.0
-            );
-        }
-
         return formatGp(amount);
     }
 

@@ -7,6 +7,11 @@ import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.GridLayout;
+import java.awt.FlowLayout;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -29,10 +34,12 @@ import net.runelite.client.ui.PluginPanel;
 
 public class TradeLedgerPanel extends PluginPanel
 {
-    private static final Color BACKGROUND = new Color(36, 36, 36);
+    private static final Color BACKGROUND = new Color(39, 39, 39);
     private static final Color SECONDARY = new Color(190, 190, 190);
-    private static final Color PROFIT_COLOR = new Color(80, 190, 95);
-    private static final Color LOSS_COLOR = new Color(210, 80, 80);
+    private static final Color PROFIT_COLOR = new Color(115, 177, 52);
+    private static final Color LOSS_COLOR = new Color(205, 91, 67);
+    private static final Color HISTORY_SOLD = new Color(0xC86D03);
+    private static final Color HISTORY_BOUGHT = new Color(0xB2C803);
 
     private static final DateTimeFormatter DATE_FORMAT =
             DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm", Locale.ENGLISH);
@@ -43,6 +50,10 @@ public class TradeLedgerPanel extends PluginPanel
     private final TradeLedgerStorage storage;
     private final TradeLedgerConfig config;
 
+    private final List<TradeTransaction> previewTransactions = new ArrayList<>();
+    private final List<RecordedSale> previewSales = new ArrayList<>();
+    private final List<Component> mainComponents = new ArrayList<>();
+    private boolean showingDetails;
     private final JPanel overviewPanel = new JPanel();
     private final JPanel cardsPanel = new JPanel();
 
@@ -67,12 +78,14 @@ public class TradeLedgerPanel extends PluginPanel
         transactions.addAll(saved.purchases);
         recordedSales.addAll(saved.sales);
 
+        createPreviewData();
         setBackground(BACKGROUND);
         setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
         setBorder(BorderFactory.createEmptyBorder(10, 7, 10, 7));
 
         buildInterface();
         refresh();
+        mainComponents.addAll(java.util.Arrays.asList(getComponents()));
     }
 
     @Override
@@ -188,10 +201,10 @@ public class TradeLedgerPanel extends PluginPanel
     {
         JPanel panel = new JPanel();
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
-        panel.setBackground(new Color(43, 43, 43));
+        panel.setBackground(new Color(48, 48, 48));
         panel.setBorder(
                 BorderFactory.createCompoundBorder(
-                        BorderFactory.createLineBorder(new Color(70, 70, 70)),
+                        BorderFactory.createLineBorder(new Color(80, 72, 58)),
                         BorderFactory.createEmptyBorder(10, 10, 10, 10)
                 )
         );
@@ -215,7 +228,18 @@ public class TradeLedgerPanel extends PluginPanel
 
     public void refreshOverviewSettings()
     {
-        refreshOverview();
+        if (showingDetails) restoreMainView();
+        else refresh();
+    }
+
+    private List<TradeTransaction> currentTrades()
+    {
+        return config.previewData() ? previewTransactions : transactions;
+    }
+
+    private List<RecordedSale> currentSales()
+    {
+        return config.previewData() ? previewSales : recordedSales;
     }
 
     /**
@@ -225,6 +249,11 @@ public class TradeLedgerPanel extends PluginPanel
      * Returns the number of sold items successfully matched to purchases.
      */
     public int recordSaleFill(int itemId, int quantity, long gross)
+    {
+        return recordSaleFill(itemId, quantity, gross, "");
+    }
+
+    public int recordSaleFill(int itemId, int quantity, long gross, String orderId)
     {
         if (itemId <= 0 || quantity <= 0 || gross <= 0)
         {
@@ -276,7 +305,7 @@ public class TradeLedgerPanel extends PluginPanel
             long partGross = cumulativeGross - assignedGross;
             long partTax = cumulativeTax - assignedTax;
 
-            transaction.recordSaleTotals(take, partGross, partTax, timestamp);
+            transaction.recordSaleTotals(take, partGross, partTax, timestamp, orderId);
             assignedGross = cumulativeGross;
             assignedTax = cumulativeTax;
             remaining -= take;
@@ -314,7 +343,7 @@ public class TradeLedgerPanel extends PluginPanel
         int openTrades = 0;
         int completedTrades = 0;
 
-        for (TradeTransaction transaction : transactions)
+        for (TradeTransaction transaction : currentTrades())
         {
             if (!transaction.isIncludedInOverview())
             {
@@ -367,7 +396,7 @@ public class TradeLedgerPanel extends PluginPanel
         String selectedFilter = (String) filterBox.getSelectedItem();
         List<Object> visible = new ArrayList<>();
 
-        for (TradeTransaction transaction : transactions)
+        for (TradeTransaction transaction : currentTrades())
         {
             if (matchesFilter(transaction, selectedFilter))
             {
@@ -376,7 +405,27 @@ public class TradeLedgerPanel extends PluginPanel
         }
         if (selectedFilter == null || "All trades".equals(selectedFilter))
         {
-            visible.addAll(recordedSales);
+            visible.addAll(currentSales());
+        }
+
+        if (config.cardMode() == TradeLedgerConfig.CardMode.AVERAGE)
+        {
+            Map<Integer, List<TradeTransaction>> groups = new LinkedHashMap<>();
+            List<Object> grouped = new ArrayList<>();
+            for (Object record : visible)
+            {
+                if (record instanceof TradeTransaction)
+                {
+                    TradeTransaction trade = (TradeTransaction) record;
+                    groups.computeIfAbsent(trade.getItemId(), id -> new ArrayList<>()).add(trade);
+                }
+                else grouped.add(record);
+            }
+            for (List<TradeTransaction> group : groups.values())
+            {
+                grouped.add(group.size() == 1 ? group.get(0) : aggregate(group));
+            }
+            visible = grouped;
         }
 
         visible.sort((a, b) ->
@@ -408,11 +457,11 @@ public class TradeLedgerPanel extends PluginPanel
                     TransactionCard card = new TransactionCard(
                         transaction,
                         itemManager,
-                        () -> cancelTrade(transaction),
-                        () -> restoreTrade(transaction),
-                        () -> deleteTrade(transaction),
-                        () -> editNote(transaction),
-                        () -> showDetails(transaction),
+                        () -> manageTrade(transaction, "cancel"),
+                        () -> manageTrade(transaction, "restore"),
+                        () -> manageTrade(transaction, "delete"),
+                        () -> manageTrade(transaction, "note"),
+                        () -> showItemHistory(transaction.getItemId()),
                         null
                     );
                     bindPurchaseIcon(card, transaction.getItemId());
@@ -422,7 +471,8 @@ public class TradeLedgerPanel extends PluginPanel
                 {
                     RecordedSale sale = (RecordedSale) record;
                     cardsPanel.add(new RecordedSaleCard(sale, itemManager,
-                        () -> deleteSale(sale), () -> editSaleNote(sale)));
+                        () -> { if (!config.previewData()) deleteSale(sale); },
+                        () -> { if (!config.previewData()) editSaleNote(sale); }));
                 }
                 cardsPanel.add(Box.createVerticalStrut(10));
             }
@@ -563,6 +613,22 @@ public class TradeLedgerPanel extends PluginPanel
         }
     }
 
+    private void deleteItemTrades(int itemId, String itemName)
+    {
+        long count = transactions.stream().filter(t -> t.getItemId() == itemId).count();
+        if (count == 0) return;
+        int answer = JOptionPane.showConfirmDialog(this,
+            "Permanently delete all " + count + " recorded purchases for " + itemName
+                + "?\n\nThis cannot be undone.",
+            "Remove combined item", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+        if (answer == JOptionPane.YES_OPTION)
+        {
+            transactions.removeIf(t -> t.getItemId() == itemId);
+            persist();
+            refresh();
+        }
+    }
+
     private void clearHistory()
     {
         if (transactions.isEmpty() && recordedSales.isEmpty())
@@ -611,99 +677,332 @@ public class TradeLedgerPanel extends PluginPanel
         }
     }
 
-    private void showDetails(TradeTransaction transaction)
+    private void manageTrade(TradeTransaction trade, String action)
     {
-        StringBuilder details = new StringBuilder();
-
-        details.append("Item: ")
-                .append(transaction.getItemName()).append("\n");
-
-        details.append("Status: ")
-                .append(transaction.getStatus()).append("\n");
-
-        details.append("Bought: ")
-                .append(transaction.getBoughtAt().format(DATE_FORMAT))
-                .append("\n");
-
-        details.append("Last activity: ")
-                .append(transaction.getLastActivityAt().format(DATE_FORMAT))
-                .append("\n");
-
-        details.append("Quantity bought: ")
-                .append(formatNumber(transaction.getQuantityBought()))
-                .append("\n");
-
-        details.append("Quantity sold: ")
-                .append(formatNumber(transaction.getQuantitySold()))
-                .append("\n");
-
-        details.append("Quantity remaining: ")
-                .append(formatNumber(transaction.getQuantityRemaining()))
-                .append("\n");
-
-        details.append("Buy price: ")
-                .append(formatGp(transaction.getBuyPrice()))
-                .append("\n");
-
-        details.append("Total purchase cost: ")
-                .append(formatGp(transaction.getTotalCost()))
-                .append("\n");
-
-        details.append("Sale revenue: ")
-                .append(formatGp(transaction.getSaleRevenue()))
-                .append("\n");
-
-        details.append("GE tax recorded: ")
-                .append(formatGp(transaction.getSaleTax()))
-                .append("\n");
-
-        details.append("Realized profit: ")
-                .append(formatSignedGp(transaction.getRealizedProfit()))
-                .append("\n");
-
-        if (transaction.getLastSoldAt() != null)
+        if (config.previewData())
         {
-            details.append("Last sale: ")
-                    .append(transaction.getLastSoldAt().format(DATE_FORMAT))
-                    .append("\n");
+            JOptionPane.showMessageDialog(this, "Preview records cannot be modified.");
+            return;
+        }
+        if (config.cardMode() == TradeLedgerConfig.CardMode.AVERAGE)
+        {
+            if ("delete".equals(action))
+            {
+                deleteItemTrades(trade.getItemId(), trade.getItemName());
+            }
+            else
+            {
+                JOptionPane.showMessageDialog(this,
+                    "Switch to Distinct mode to edit individual transactions.");
+            }
+            return;
+        }
+        switch (action)
+        {
+            case "cancel": cancelTrade(trade); break;
+            case "restore": restoreTrade(trade); break;
+            case "delete": deleteTrade(trade); break;
+            case "note": editNote(trade); break;
+            default: break;
+        }
+    }
+
+    private TradeTransaction aggregate(List<TradeTransaction> group)
+    {
+        TradeTransaction first = group.get(0);
+        long qty = 0, cost = 0, sold = 0, gross = 0, tax = 0;
+        LocalDateTime earliest = first.getBoughtAt(), latest = first.getLastActivityAt(), lastSale = null;
+        boolean allCanceled = true;
+        for (TradeTransaction t : group)
+        {
+            qty += t.getQuantityBought(); cost += t.getTotalCost(); sold += t.getQuantitySold();
+            gross += t.getSaleRevenue(); tax += t.getSaleTax();
+            if (t.getBoughtAt().isBefore(earliest)) earliest = t.getBoughtAt();
+            if (t.getLastActivityAt().isAfter(latest)) latest = t.getLastActivityAt();
+            if (t.getLastSoldAt() != null && (lastSale == null || t.getLastSoldAt().isAfter(lastSale))) lastSale = t.getLastSoldAt();
+            if (t.getStatus() != TradeTransaction.Status.CANCELED) allCanceled = false;
+        }
+        if (qty > Integer.MAX_VALUE || sold > Integer.MAX_VALUE)
+        {
+            throw new IllegalStateException("Aggregated quantity exceeds supported size");
+        }
+        TradeTransaction summary = new TradeTransaction(first.getItemId(), first.getItemName(),
+            (int) qty, (int) (cost / qty), cost, earliest);
+        summary.restoreRecordedState((int) sold, gross, tax, lastSale, latest, allCanceled, "");
+        List<TradeTransaction.SaleBatch> batches = new ArrayList<>();
+        boolean complete = true;
+        for (TradeTransaction t : group)
+        {
+            if (t.getSaleBatches().isEmpty() && t.getQuantitySold() > 0)
+            {
+                complete = false;
+            }
+            batches.addAll(t.getSaleBatches());
+        }
+        if (complete) summary.restoreSaleBatches(batches);
+        return summary;
+    }
+
+    /**
+     * Each recorded purchase represents a completed buy order. Sale updates are
+     * merged only when they belong to the same GE sell order and have the same
+     * unit price. Legacy batches without an order ID are kept separate to avoid
+     * claiming unrelated fills belong to the same offer.
+     */
+    private void showItemHistory(int itemId)
+    {
+        if (showingDetails) return;
+        List<TradeTransaction> related = new ArrayList<>();
+        for (TradeTransaction transaction : currentTrades())
+        {
+            if (transaction.getItemId() == itemId) related.add(transaction);
+        }
+        if (related.isEmpty()) return;
+
+        showingDetails = true;
+        String itemName = related.get(0).getItemName();
+        List<HistoryLine> lines = new ArrayList<>();
+        for (TradeTransaction transaction : related)
+        {
+            lines.add(new HistoryLine(transaction.getBoughtAt(), false,
+                transaction.getQuantityBought(), transaction.getTotalCost(), 0,
+                transaction.getNote(), "buy:" + transaction.getRecordId()));
+            for (TradeTransaction.SaleBatch batch : transaction.getSaleBatches())
+            {
+                // A missing offer ID cannot safely be grouped across separate fills.
+                String id = batch.getOrderId();
+                lines.add(new HistoryLine(batch.getTimestamp(), true,
+                    batch.getQuantity(), batch.getGross(), batch.getTax(), "",
+                    id == null || id.isEmpty() ? "legacy:" + java.util.UUID.randomUUID() : "sell:" + id));
+            }
+            if (transaction.getQuantitySold() > 0 && transaction.getSaleBatches().isEmpty())
+            {
+                lines.add(new HistoryLine(transaction.getLastSoldAt() == null
+                    ? transaction.getLastActivityAt() : transaction.getLastSoldAt(), true,
+                    transaction.getQuantitySold(), transaction.getSaleRevenue(),
+                    transaction.getSaleTax(), "Older record: exact fills unavailable",
+                    "legacy:" + transaction.getRecordId()));
+            }
+        }
+        for (RecordedSale recorded : currentSales())
+        {
+            HistoryTrade trade = recorded.getTrade();
+            if (trade.getItemId() == itemId)
+            {
+                lines.add(new HistoryLine(trade.getRecordedAt(), true, trade.getQuantity(),
+                    trade.getGrossAmount(), trade.getTax(), "Unmatched sale",
+                    "unmatched:" + java.util.UUID.randomUUID()));
+            }
         }
 
-        if (!transaction.getNote().isEmpty())
+        // Only merge adjacent events with the same direction AND exact unit
+        // price. A batch containing multiple execution prices is never
+        // merged with a single-price batch, since its component prices are
+        // not recoverable from the GE cumulative total.
+        lines.sort(Comparator.comparing((HistoryLine line) -> line.time));
+        List<HistoryLine> grouped = new ArrayList<>();
+        HistoryLine previous = null;
+        for (HistoryLine line : lines)
         {
-            details.append("\nNote: ").append(transaction.getNote());
+            boolean exactPrevious = previous != null && previous.quantity > 0
+                && previous.gross % previous.quantity == 0;
+            boolean exactCurrent = line.quantity > 0 && line.gross % line.quantity == 0;
+            if (previous != null && previous.sale == line.sale
+                && exactPrevious && exactCurrent
+                && previous.gross / previous.quantity == line.gross / line.quantity)
+            {
+                previous.quantity += line.quantity;
+                previous.gross += line.gross;
+                previous.tax += line.tax;
+                if (line.time.isAfter(previous.time)) previous.time = line.time;
+            }
+            else
+            {
+                grouped.add(line);
+                previous = line;
+            }
+        }
+        grouped.sort(Comparator.comparing((HistoryLine line) -> line.time).reversed());
+
+        removeAll();
+        JButton back = new JButton("< Back to ledger");
+        back.setAlignmentX(LEFT_ALIGNMENT);
+        back.addActionListener(event -> restoreMainView());
+        add(back);
+        add(Box.createVerticalStrut(10));
+        JLabel heading = createSectionTitle(itemName + " history");
+        add(heading);
+        add(Box.createVerticalStrut(10));
+        if (grouped.isEmpty()) add(createSectionTitle("No recorded trades"));
+        for (HistoryLine line : grouped)
+        {
+            add(createHistoryRow(line, itemId));
+            add(Box.createVerticalStrut(6));
+        }
+        revalidate();
+        repaint();
+    }
+
+    private JPanel createHistoryRow(HistoryLine line, int itemId)
+    {
+        Color gold = new Color(255, 184, 63);
+        Color muted = new Color(185, 176, 156);
+        Color directionColor = line.sale ? HISTORY_SOLD : HISTORY_BOUGHT;
+        JPanel row = new JPanel();
+        row.setLayout(new BoxLayout(row, BoxLayout.Y_AXIS));
+        row.setBackground(new Color(48, 48, 48));
+        row.setBorder(BorderFactory.createCompoundBorder(
+            BorderFactory.createMatteBorder(0, 0, 1, 0, new Color(22, 22, 22)),
+            BorderFactory.createEmptyBorder(9, 8, 10, 8)));
+        row.setAlignmentX(LEFT_ALIGNMENT);
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 180));
+
+        JLabel action = new JLabel((line.sale ? "\u2b06 Sold" : "\u2b07 Bought")
+            + "  x " + formatNumber(line.quantity));
+        action.setForeground(directionColor);
+        TradeLedgerFonts.bold(action);
+        action.setAlignmentX(LEFT_ALIGNMENT);
+        row.add(action);
+        row.add(Box.createVerticalStrut(5));
+
+        // Item icon occupies the left column beside all the financial
+        // details and timestamp, rather than stealing space from the title.
+        JPanel details = new JPanel(new BorderLayout(8, 0));
+        details.setOpaque(false);
+        details.setAlignmentX(LEFT_ALIGNMENT);
+        JLabel itemIcon = new JLabel();
+        itemIcon.setHorizontalAlignment(SwingConstants.CENTER);
+        itemIcon.setVerticalAlignment(SwingConstants.CENTER);
+        itemIcon.setPreferredSize(new Dimension(48, 52));
+        itemIcon.setMinimumSize(new Dimension(48, 52));
+        AsyncBufferedImage itemImage = itemManager.getImage(itemId);
+        if (itemImage != null) itemImage.addTo(itemIcon);
+        details.add(itemIcon, BorderLayout.WEST);
+
+        JPanel amounts = new JPanel();
+        amounts.setOpaque(false);
+        amounts.setLayout(new BoxLayout(amounts, BoxLayout.Y_AXIS));
+        long net = line.gross - line.tax;
+        JLabel netLabel = new JLabel(formatNumber(net) + " gp");
+        netLabel.setForeground(gold);
+        TradeLedgerFonts.bold(netLabel);
+        netLabel.setAlignmentX(LEFT_ALIGNMENT);
+        amounts.add(netLabel);
+
+        if (line.tax > 0)
+        {
+            JLabel taxLabel = new JLabel("(" + formatNumber(line.gross)
+                + " - " + formatNumber(line.tax) + ")");
+            taxLabel.setForeground(muted);
+            TradeLedgerFonts.regular(taxLabel);
+            taxLabel.setAlignmentX(LEFT_ALIGNMENT);
+            amounts.add(taxLabel);
         }
 
-        JOptionPane.showMessageDialog(
-                this,
-                details.toString(),
-                "Trade details",
-                JOptionPane.INFORMATION_MESSAGE
-        );
+        // Show an exact unit price when known; otherwise show the rounded
+        // quantity-weighted average, clearly marked as approximate.
+        boolean exactPrice = line.quantity > 0 && line.gross % line.quantity == 0;
+        long unitPrice = line.quantity > 0
+            ? Math.round((double) line.gross / line.quantity) : 0;
+        JLabel price = new JLabel("= " + (exactPrice ? "" : "~")
+            + formatNumber(unitPrice) + " ea");
+        price.setForeground(gold);
+        TradeLedgerFonts.regular(price);
+        price.setAlignmentX(LEFT_ALIGNMENT);
+        amounts.add(price);
+        amounts.add(Box.createVerticalStrut(5));
+
+        JLabel date = new JLabel(line.time.format(DATE_FORMAT));
+        date.setForeground(muted);
+        TradeLedgerFonts.regular(date);
+        date.setAlignmentX(LEFT_ALIGNMENT);
+        amounts.add(date);
+        if (!line.note.isEmpty())
+        {
+            JLabel note = new JLabel("<html>" + escapeHistoryText(line.note) + "</html>");
+            note.setForeground(muted);
+            TradeLedgerFonts.regular(note);
+            note.setAlignmentX(LEFT_ALIGNMENT);
+            amounts.add(note);
+        }
+        details.add(amounts, BorderLayout.CENTER);
+        row.add(details);
+        return row;
+    }
+
+    private String escapeHistoryText(String value)
+    {
+        return value.replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace("\"", "&quot;");
+    }
+
+    private static final class HistoryLine
+    {
+        private LocalDateTime time;
+        private final boolean sale;
+        private int quantity;
+        private long gross;
+        private long tax;
+        private final String note;
+        private final String orderId;
+
+        private HistoryLine(LocalDateTime time, boolean sale, int quantity,
+                            long gross, long tax, String note, String orderId)
+        {
+            this.time = time;
+            this.sale = sale;
+            this.quantity = quantity;
+            this.gross = gross;
+            this.tax = tax;
+            this.note = note == null ? "" : note;
+            this.orderId = orderId;
+        }
+    }
+
+    private void restoreMainView()
+    {
+        removeAll();
+        for (Component component : mainComponents) add(component);
+        showingDetails = false;
+        refresh();
+        revalidate(); repaint();
+    }
+
+    private void createPreviewData()
+    {
+        LocalDateTime now = LocalDateTime.now().minusDays(3);
+        TradeTransaction a = demo(9144, "Adamant bolts", 11000, 90, now);
+        a.recordSale(5000, 105, 10000, now.plusHours(3));
+        a.recordSale(6000, 110, 12000, now.plusHours(5));
+        demo(9144, "Adamant bolts", 11000, 95, now.plusDays(1));
+        TradeTransaction c = demo(9144, "Adamant bolts", 11000, 100, now.plusDays(2));
+        c.recordSale(3000, 90, 3000, now.plusDays(2).plusHours(2));
+        TradeTransaction d = demo(4207, "Crystal armour seed", 1, 4600000, now);
+        d.recordSale(1, 5000000, 100000, now.plusDays(1));
+        TradeTransaction e = demo(2452, "Antifire potion(4)", 2000, 580, now.plusHours(2));
+        e.cancel();
+        demo(2349, "Bronze bar", 100, 150, now.plusDays(2));
+        TradeTransaction f = demo(877, "Bronze bolts", 5000, 15, now.plusHours(1));
+        f.recordSale(5000, 12, 0, now.plusDays(1));
+        demo(877, "Bronze bolts", 2000, 13, now.plusDays(2));
+        HistoryTrade unmatched = new HistoryTrade(HistoryTrade.Kind.SOLD, 554, "Fire rune", 1000,
+            5000, 5000, 0, now.plusDays(1));
+        previewSales.add(new RecordedSale(unmatched));
+    }
+
+    private TradeTransaction demo(int id, String name, int qty, int price, LocalDateTime time)
+    {
+        TradeTransaction t = new TradeTransaction(id, name, qty, price, time);
+        previewTransactions.add(t);
+        return t;
     }
 
     public void recordHistoryTrade(HistoryTrade trade)
     {
-        for (TradeTransaction existing : transactions)
+        if (config.previewData())
         {
-            if (trade.getSignature().equals(existing.getSourceKey()))
-            {
-                JOptionPane.showMessageDialog(this,
-                    "This purchase appears to have already been recorded.\n"
-                    + "Identical historical trades cannot be distinguished reliably.",
-                    "Trade already recorded", JOptionPane.INFORMATION_MESSAGE);
-                return;
-            }
-        }
-        for (RecordedSale existing : recordedSales)
-        {
-            if (trade.getSignature().equals(existing.getTrade().getSignature()))
-            {
-                JOptionPane.showMessageDialog(this,
-                    "This sale appears to have already been recorded.\n"
-                    + "Identical historical trades cannot be distinguished reliably.",
-                    "Trade already recorded", JOptionPane.INFORMATION_MESSAGE);
-                return;
-            }
+            JOptionPane.showMessageDialog(this, "Disable developer preview to record real trades.");
+            return;
         }
 
         if (trade.getKind() == HistoryTrade.Kind.BOUGHT)

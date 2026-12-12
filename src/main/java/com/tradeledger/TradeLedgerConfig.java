@@ -7,6 +7,14 @@ import net.runelite.client.config.ConfigItem;
 @ConfigGroup("tradeledger")
 public interface TradeLedgerConfig extends Config
 {
+    enum CardMode { DISTINCT, AVERAGE }
+
+    @ConfigItem(keyName = "cardMode", name = "Card display", description = "Show each purchase separately or group identical items", position = 5)
+    default CardMode cardMode() { return CardMode.DISTINCT; }
+
+    @ConfigItem(keyName = "previewData", name = "Preview developer data", description = "Display simulated transactions without modifying real trades", position = 6)
+    default boolean previewData() { return false; }
+
     @ConfigItem(
         keyName = "multilineProfit",
         name = "Multiline profit display",

@@ -51,11 +51,35 @@ public class TradeLedgerStorage
                             o.get("itemId").getAsInt(), o.get("name").getAsString(),
                             o.get("quantity").getAsInt(), o.get("unitPrice").getAsInt(),
                             o.get("totalCost").getAsLong(), LocalDateTime.parse(o.get("recordedAt").getAsString()));
-                        t.setSourceKey(o.get("signature").getAsString());
+                        t.setSourceKey(o.has("signature") ? o.get("signature").getAsString() : "");
+                        if (o.has("recordId")) t.setRecordId(o.get("recordId").getAsString());
                         t.restoreRecordedState(o.get("soldQuantity").getAsInt(),
                             o.get("saleRevenue").getAsLong(), o.get("saleTax").getAsLong(),
                             parseOptionalTime(o, "lastSoldAt"), parseOptionalTime(o, "lastActivityAt"),
                             o.get("canceled").getAsBoolean(), o.get("note").getAsString());
+                        if (o.has("saleBatches") && o.get("saleBatches").isJsonArray())
+                        {
+                            List<TradeTransaction.SaleBatch> batches = new ArrayList<>();
+                            for (JsonElement batchElement : o.getAsJsonArray("saleBatches"))
+                            {
+                                JsonObject b = batchElement.getAsJsonObject();
+                                batches.add(new TradeTransaction.SaleBatch(
+                                    b.get("quantity").getAsInt(), b.get("gross").getAsLong(),
+                                    b.get("tax").getAsLong(), LocalDateTime.parse(b.get("timestamp").getAsString()),
+                                    b.has("orderId") && !b.get("orderId").isJsonNull() ? b.get("orderId").getAsString() : ""));
+                            }
+                            t.restoreSaleBatches(batches);
+                        }
+                        if (t.getQuantitySold() > 0 && t.getSaleBatches().isEmpty())
+                        {
+                            // V1 stored cumulative sales only. Preserve totals as a single
+                            // historical summary; individual fill timestamps cannot be recovered.
+                            List<TradeTransaction.SaleBatch> legacy = new ArrayList<>();
+                            legacy.add(new TradeTransaction.SaleBatch(t.getQuantitySold(),
+                                t.getSaleRevenue(), t.getSaleTax(),
+                                t.getLastSoldAt() == null ? t.getLastActivityAt() : t.getLastSoldAt()));
+                            t.restoreSaleBatches(legacy);
+                        }
                         purchases.add(t);
                     }
                     catch (RuntimeException ex)
@@ -109,6 +133,19 @@ public class TradeLedgerStorage
         for (TradeTransaction t : purchases)
         {
             JsonObject o = new JsonObject();
+            o.addProperty("recordId", t.getRecordId());
+            JsonArray batches = new JsonArray();
+            for (TradeTransaction.SaleBatch batch : t.getSaleBatches())
+            {
+                JsonObject b = new JsonObject();
+                b.addProperty("quantity", batch.getQuantity());
+                b.addProperty("gross", batch.getGross());
+                b.addProperty("tax", batch.getTax());
+                b.addProperty("timestamp", batch.getTimestamp().toString());
+                b.addProperty("orderId", batch.getOrderId());
+                batches.add(b);
+            }
+            o.add("saleBatches", batches);
             o.addProperty("itemId", t.getItemId());
             o.addProperty("name", t.getItemName());
             o.addProperty("quantity", t.getQuantityBought());

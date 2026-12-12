@@ -1,11 +1,43 @@
 package com.tradeledger;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.UUID;
 
 public class TradeTransaction
 {
     public enum Status { OPEN, COMPLETED, CANCELED }
 
+    public static final class SaleBatch
+    {
+        private final int quantity;
+        private final long gross;
+        private final long tax;
+        private final LocalDateTime timestamp;
+        private final String orderId;
+        public SaleBatch(int quantity, long gross, long tax, LocalDateTime timestamp)
+        {
+            this(quantity, gross, tax, timestamp, "");
+        }
+        public SaleBatch(int quantity, long gross, long tax, LocalDateTime timestamp, String orderId)
+        {
+            this.quantity = quantity;
+            this.gross = gross;
+            this.tax = tax;
+            this.timestamp = timestamp;
+            this.orderId = orderId == null ? "" : orderId;
+        }
+        public int getQuantity() { return quantity; }
+        public long getGross() { return gross; }
+        public long getTax() { return tax; }
+        public LocalDateTime getTimestamp() { return timestamp; }
+        public String getOrderId() { return orderId; }
+    }
+
+    private String recordId = UUID.randomUUID().toString();
+    private final List<SaleBatch> saleBatches = new ArrayList<>();
     private final int itemId;
     private final String itemName;
     private final int quantityBought;
@@ -49,6 +81,11 @@ public class TradeTransaction
      */
     public void recordSaleTotals(int quantity, long gross, long tax, LocalDateTime soldAt)
     {
+        recordSaleTotals(quantity, gross, tax, soldAt, "");
+    }
+
+    public void recordSaleTotals(int quantity, long gross, long tax, LocalDateTime soldAt, String orderId)
+    {
         if (status != Status.OPEN || quantity <= 0 || quantity > getQuantityRemaining()
             || gross < 0 || tax < 0 || tax > gross || soldAt == null)
         {
@@ -58,6 +95,7 @@ public class TradeTransaction
         {
             throw new IllegalArgumentException("Sale timestamp precedes previous activity");
         }
+        saleBatches.add(new SaleBatch(quantity, gross, tax, soldAt, orderId));
         quantitySold += quantity;
         saleRevenue += gross;
         saleTax += tax;
@@ -84,6 +122,7 @@ public class TradeTransaction
         {
             throw new IllegalArgumentException("Invalid saved trade");
         }
+        saleBatches.clear();
         quantitySold = soldQuantity;
         saleRevenue = grossRevenue;
         saleTax = tax;
@@ -96,6 +135,51 @@ public class TradeTransaction
             status = Status.CANCELED;
         }
         this.note = note == null ? "" : note;
+    }
+
+    public void restoreSaleBatches(List<SaleBatch> batches)
+    {
+        saleBatches.clear();
+        if (batches == null) return;
+        long quantity = 0, gross = 0, tax = 0;
+        for (SaleBatch batch : batches)
+        {
+            if (batch.getQuantity() <= 0 || batch.getGross() < 0 || batch.getTax() < 0
+                || batch.getTax() > batch.getGross() || batch.getTimestamp() == null)
+            {
+                throw new IllegalArgumentException("Invalid saved sale batch");
+            }
+            quantity += batch.getQuantity();
+            gross += batch.getGross();
+            tax += batch.getTax();
+        }
+        if (quantity != quantitySold || gross != saleRevenue || tax != saleTax)
+        {
+            throw new IllegalArgumentException("Sale batches do not match saved totals");
+        }
+        saleBatches.addAll(batches);
+    }
+
+    public List<SaleBatch> getSaleBatches() { return Collections.unmodifiableList(saleBatches); }
+    public String getRecordId() { return recordId; }
+    public void setRecordId(String value)
+    {
+        if (value != null && !value.isEmpty()) recordId = value;
+    }
+    public double getAverageBuyPrice() { return (double) totalCost / quantityBought; }
+    public double getAverageSellPrice()
+    {
+        return quantitySold == 0 ? 0 : (double) saleRevenue / quantitySold;
+    }
+    public boolean hasMultipleSalePrices()
+    {
+        if (saleBatches.size() < 2) return false;
+        SaleBatch first = saleBatches.get(0);
+        for (SaleBatch batch : saleBatches)
+        {
+            if (batch.getGross() * first.getQuantity() != first.getGross() * batch.getQuantity()) return true;
+        }
+        return false;
     }
 
     public void cancel()

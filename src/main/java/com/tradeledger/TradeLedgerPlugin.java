@@ -148,7 +148,7 @@ public class TradeLedgerPlugin extends Plugin
 
     private void applySaleFill(GeSaleWatcher.SaleFill fill)
     {
-        int matched = panel.recordSaleFill(fill.itemId, fill.quantity, fill.gross);
+        int matched = panel.recordSaleFill(fill.itemId, fill.quantity, fill.gross, fill.orderId);
         if (matched < fill.quantity)
         {
             log.info("GE sale for item {}: matched {} of {} items; the rest had no recorded purchase",

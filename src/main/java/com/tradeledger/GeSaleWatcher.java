@@ -2,6 +2,7 @@ package com.tradeledger;
 
 import com.google.gson.Gson;
 import java.util.HashMap;
+import java.util.UUID;
 import java.util.Map;
 import java.util.HashSet;
 import java.util.Set;
@@ -125,10 +126,13 @@ public final class GeSaleWatcher
         // deliberately don't claim historical fills we cannot distinguish.
         if (!sameOffer)
         {
+            current.orderId = UUID.randomUUID().toString();
             store(slot, current);
             return null;
         }
 
+        current.orderId = previous.orderId == null || previous.orderId.isEmpty()
+            ? UUID.randomUUID().toString() : previous.orderId;
         int deltaQuantity = current.filledQuantity - previous.filledQuantity;
         long deltaGross = current.grossTotal - previous.grossTotal;
         if (deltaQuantity <= 0 || deltaGross <= 0)
@@ -141,7 +145,7 @@ public final class GeSaleWatcher
         }
 
         store(slot, current);
-        return new SaleFill(current.itemId, deltaQuantity, deltaGross);
+        return new SaleFill(current.itemId, deltaQuantity, deltaGross, current.orderId);
     }
 
     private void store(int slot, Checkpoint checkpoint)
@@ -157,6 +161,7 @@ public final class GeSaleWatcher
         private int totalQuantity;
         private int filledQuantity;
         private long grossTotal;
+        private String orderId;
     }
 
     public static final class SaleFill
@@ -164,12 +169,14 @@ public final class GeSaleWatcher
         public final int itemId;
         public final int quantity;
         public final long gross;
+        public final String orderId;
 
-        private SaleFill(int itemId, int quantity, long gross)
+        private SaleFill(int itemId, int quantity, long gross, String orderId)
         {
             this.itemId = itemId;
             this.quantity = quantity;
             this.gross = gross;
+            this.orderId = orderId;
         }
     }
 }

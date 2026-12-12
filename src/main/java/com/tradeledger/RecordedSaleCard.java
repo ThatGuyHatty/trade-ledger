@@ -17,9 +17,9 @@ import net.runelite.client.util.AsyncBufferedImage;
 
 public class RecordedSaleCard extends JPanel
 {
-    private static final Color BACKGROUND = new Color(43, 43, 43);
-    private static final Color TEXT = new Color(220, 220, 220);
-    private static final Color ACCENT = new Color(235, 180, 65);
+    private static final Color BACKGROUND = new Color(48, 48, 48);
+    private static final Color TEXT = new Color(185, 176, 156);
+    private static final Color ACCENT = new Color(255, 152, 31);
 
     public RecordedSaleCard(RecordedSale sale, ItemManager itemManager,
                             Runnable deleteAction, Runnable noteAction)
@@ -51,8 +51,8 @@ public class RecordedSaleCard extends JPanel
         addLabel(content, "Recorded: " + trade.getRecordedAt().format(
             DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm", Locale.ENGLISH)), TEXT, false);
         addLabel(content, "Quantity: " + format(trade.getQuantity()), TEXT, false);
-        addLabel(content, "Gross sale: " + format(trade.getGrossAmount()) + " GP", TEXT, false);
-        addLabel(content, "GE tax: " + format(trade.getTax()) + " GP", TEXT, false);
+        addLabel(content, "Total: " + format(trade.getGrossAmount()) + " GP", TEXT, false);
+        addLabel(content, "Tax: " + format(trade.getTax()) + " GP", TEXT, false);
         addLabel(content, "Net received: " + format(trade.getNetAmount()) + " GP", Color.WHITE, true);
         addLabel(content, "Profit: not calculated (purchase not linked)", TEXT, false);
         if (!sale.getNote().isEmpty())
